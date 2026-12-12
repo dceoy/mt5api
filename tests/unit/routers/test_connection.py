@@ -186,17 +186,22 @@ def test_post_connection_login_releases_market_book_after_success(
     connection_client: tuple[TestClient, dict[str, Any]],
     mocker: MockerFixture,
 ) -> None:
-    """Successful reconnect releases subscriptions after replacement."""
-    test_client, _ = connection_client
+    """Successful reconnect releases subscriptions through the new client.
+
+    pdmt5 blocks calls on a displaced client, so the previous owner is not used.
+    """
+    test_client, recorder = connection_client
     cleanup_client = mocker.Mock(name="cleanup_client")
+    new_client = recorder["new_client"]
     state = _runtime_state()
     state.market_book_subscriptions.update({"EURUSD", "GBPUSD"})
     state.market_book_cleanup_client = cleanup_client
     response = _login(test_client, login=7, password="p", server="Demo")
     assert response.status_code == 200
-    cleanup_client.market_book_release.assert_any_call(symbol="EURUSD")
-    cleanup_client.market_book_release.assert_any_call(symbol="GBPUSD")
-    assert cleanup_client.market_book_release.call_count == 2
+    new_client.market_book_release.assert_any_call(symbol="EURUSD")
+    new_client.market_book_release.assert_any_call(symbol="GBPUSD")
+    assert new_client.market_book_release.call_count == 2
+    cleanup_client.market_book_release.assert_not_called()
     assert state.market_book_subscriptions == set()
     assert state.market_book_cleanup_client is None
 
@@ -403,7 +408,8 @@ def test_cancelled_login_reconciles_subscriptions(
     assert not state.client_lock.locked()
     if init_succeeds:
         assert state.client is new_client
-        old_client.market_book_release.assert_called_once_with(symbol="EURUSD")
+        new_client.market_book_release.assert_called_once_with(symbol="EURUSD")
+        old_client.market_book_release.assert_not_called()
         assert state.market_book_subscriptions == set()
         assert state.market_book_cleanup_client is None
     else:

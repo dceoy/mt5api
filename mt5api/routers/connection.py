@@ -71,11 +71,14 @@ async def post_connection_login(
             await replace_mt5_client(state, config)
         except asyncio.CancelledError:
             # The new session may already be installed; drop the old session's
-            # subscriptions before propagating, as the success path does.
+            # subscriptions before propagating, as the success path does. The
+            # displaced client is blocked by pdmt5, so release via the new one.
             if state.client is not old_client:
-                await release_market_book_subscriptions(state)
+                await release_market_book_subscriptions(
+                    state, release_client=state.client
+                )
             raise
-        await release_market_book_subscriptions(state)
+        await release_market_book_subscriptions(state, release_client=state.client)
     sanitized_server = request.server.replace("\r", "").replace("\n", "")
     logger.info(
         "MT5 client reconnected (login=%d, server=%s)",

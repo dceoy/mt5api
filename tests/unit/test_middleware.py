@@ -94,7 +94,8 @@ def test_error_handler_maps_exceptions(
     """Test exception types map to RFC 7807 error responses."""
 
     def handler() -> None:
-        raise exception_type()
+        message = "boom"
+        raise exception_type(message)
 
     client = TestClient(_create_app(handler))
     response = client.get("/boom")

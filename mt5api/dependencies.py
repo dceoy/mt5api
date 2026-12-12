@@ -232,13 +232,24 @@ async def replace_mt5_client(
     return new_client
 
 
-async def release_market_book_subscriptions(state: Mt5RuntimeState) -> None:
-    """Release and clear subscriptions, draining the native worker on cancellation."""
+async def release_market_book_subscriptions(
+    state: Mt5RuntimeState,
+    *,
+    release_client: Mt5DataClient | None = None,
+) -> None:
+    """Release and clear subscriptions, draining the native worker on cancellation.
+
+    Args:
+        state: Runtime state whose tracked subscriptions are released.
+        release_client: Client to release with. Defaults to the client that
+            created the subscriptions; pass the newly installed client after a
+            reconnect, because pdmt5 blocks calls on a displaced client.
+    """
     subscriptions = state.market_book_subscriptions
     if not subscriptions:
         state.market_book_cleanup_client = None
         return
-    cleanup_client = state.market_book_cleanup_client
+    cleanup_client = release_client or state.market_book_cleanup_client
     if cleanup_client is None:
         logger.warning("Active market-book subscriptions found without cleanup client")
         subscriptions.clear()
