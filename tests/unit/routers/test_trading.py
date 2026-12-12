@@ -15,10 +15,12 @@ from fastapi import FastAPI, HTTPException
 from mt5api.constants import MT5_RUNTIME_STATE_KEY
 from mt5api.dependencies import initialize_mt5_runtime_state
 from mt5api.models import (
+    LoginRequest,
     MarketBookSubscriptionRequest,
     OrderSendRequest,
     ResponseFormat,
 )
+from mt5api.routers.connection import post_connection_login
 from mt5api.routers.trading import (
     post_market_book_subscribe,
     post_market_book_unsubscribe,
@@ -850,6 +852,7 @@ def test_concurrent_market_book_subscriptions_respect_limit() -> None:
         return True
 
     sdk.market_book_add.side_effect = slow_add
+    state.client = cast("Mt5DataClient", sdk)
     app_request = cast("Request", SimpleNamespace(app=app, url="http://test"))
 
     async def scenario() -> list[int]:
@@ -857,7 +860,6 @@ def test_concurrent_market_book_subscriptions_respect_limit() -> None:
             *(
                 post_market_book_subscribe(
                     app_request,
-                    cast("Mt5DataClient", sdk),
                     ResponseFormat.JSON,
                     _market_book_request(symbol),
                 )
@@ -890,6 +892,9 @@ def _cancel_during_native_call(
         return result
 
     getattr(sdk, method_name).side_effect = native_call
+    cast("Mt5RuntimeState", getattr(app.state, MT5_RUNTIME_STATE_KEY)).client = cast(
+        "Mt5DataClient", sdk
+    )
     handler = (
         post_market_book_subscribe
         if method_name == "market_book_add"
@@ -900,7 +905,6 @@ def _cancel_during_native_call(
         task = asyncio.ensure_future(
             handler(
                 cast("Request", SimpleNamespace(app=app, url="http://test")),
-                cast("Mt5DataClient", sdk),
                 ResponseFormat.JSON,
                 _market_book_request("EURUSD"),
             )
@@ -952,3 +956,64 @@ def test_cancelled_market_book_unsubscribe_untracks_successful_release() -> None
     assert state.market_book_subscriptions == set()
     assert state.market_book_cleanup_client is None
     assert not state.client_lock.locked()
+
+
+@pytest.mark.parametrize("handler_name", ["subscribe", "unsubscribe"])
+def test_market_book_request_queued_behind_login_uses_new_client(
+    monkeypatch: pytest.MonkeyPatch,
+    handler_name: str,
+) -> None:
+    """A request waiting on a login resolves the newly installed client."""
+    app = FastAPI()
+    state = initialize_mt5_runtime_state(app, max_market_book_subscriptions=1)
+    old_client = Mock(name="old_client")
+    state.client = cast("Mt5DataClient", old_client)
+    new_client = Mock(name="new_client")
+    started = threading.Event()
+    release = threading.Event()
+
+    def initialize_and_login_mt5() -> None:
+        started.set()
+        release.wait(timeout=5)
+
+    new_client.initialize_and_login_mt5.side_effect = initialize_and_login_mt5
+    monkeypatch.setattr(
+        "mt5api.dependencies.Mt5DataClient", Mock(return_value=new_client)
+    )
+    app_request = cast("Request", SimpleNamespace(app=app, url="http://test"))
+    handler = (
+        post_market_book_subscribe
+        if handler_name == "subscribe"
+        else post_market_book_unsubscribe
+    )
+
+    async def scenario() -> None:
+        login = asyncio.ensure_future(
+            post_connection_login(
+                app_request,
+                LoginRequest.model_validate({
+                    "login": 7,
+                    "password": "p",
+                    "server": "Demo",
+                }),
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        book = asyncio.ensure_future(
+            handler(app_request, ResponseFormat.JSON, _market_book_request("EURUSD"))
+        )
+        await asyncio.sleep(0.05)
+        release.set()
+        await login
+        await book
+
+    asyncio.run(scenario())
+    assert state.client is new_client
+    old_client.market_book_add.assert_not_called()
+    old_client.market_book_release.assert_not_called()
+    native = (
+        new_client.market_book_add
+        if handler_name == "subscribe"
+        else new_client.market_book_release
+    )
+    native.assert_called_once_with(symbol="EURUSD")

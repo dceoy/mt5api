@@ -267,11 +267,15 @@ async def post_symbol_select(
 )
 async def post_market_book_subscribe(
     app_request: Request,
-    mt5_client: Annotated[Mt5DataClient, Depends(get_mt5_client)],
     response_format: Annotated[ResponseFormat, Depends(get_response_format)],
     request: Annotated[MarketBookSubscriptionRequest, Depends()],
+    x_mt5_terminal: Annotated[str | None, Header()] = None,
 ) -> DataResponse | Response:
     """Subscribe to market depth for a symbol.
+
+    The active client is resolved under the client lock, together with the
+    capacity check and the native call, so a concurrent login or terminal
+    switch cannot leave the request holding a displaced client.
 
     Returns:
         Subscription result or an HTTP 429 problem response.
@@ -280,12 +284,8 @@ async def post_market_book_subscribe(
     subscriptions = state.market_book_subscriptions
     symbol = request.symbol
 
-    def track_subscription(success: bool) -> None:
-        if success:
-            subscriptions.add(symbol)
-            state.market_book_cleanup_client = mt5_client
-
     async with state.client_lock:
+        mt5_client = await select_mt5_client_locked(state, x_mt5_terminal)
         if (
             symbol not in subscriptions
             and len(subscriptions) >= state.max_market_book_subscriptions
@@ -299,6 +299,12 @@ async def post_market_book_subscribe(
                 app_request,
                 limit=state.max_market_book_subscriptions,
             )
+
+        def track_subscription(success: bool) -> None:
+            if success:
+                subscriptions.add(symbol)
+                state.market_book_cleanup_client = mt5_client
+
         success = await _run_native_and_apply(
             mt5_client.market_book_add, track_subscription, symbol=symbol
         )
@@ -316,11 +322,13 @@ async def post_market_book_subscribe(
 )
 async def post_market_book_unsubscribe(
     app_request: Request,
-    mt5_client: Annotated[Mt5DataClient, Depends(get_mt5_client)],
     response_format: Annotated[ResponseFormat, Depends(get_response_format)],
     request: Annotated[MarketBookSubscriptionRequest, Depends()],
+    x_mt5_terminal: Annotated[str | None, Header()] = None,
 ) -> DataResponse | Response:
     """Unsubscribe from market depth for a symbol.
+
+    The active client is resolved under the client lock, like subscribe.
 
     Returns:
         JSON or Parquet representation of the unsubscribe result.
@@ -335,6 +343,7 @@ async def post_market_book_unsubscribe(
                 state.market_book_cleanup_client = None
 
     async with state.client_lock:
+        mt5_client = await select_mt5_client_locked(state, x_mt5_terminal)
         success = await _run_native_and_apply(
             mt5_client.market_book_release, untrack_subscription, symbol=symbol
         )
