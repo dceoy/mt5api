@@ -232,13 +232,24 @@ async def replace_mt5_client(
     return new_client
 
 
-async def release_market_book_subscriptions(state: Mt5RuntimeState) -> None:
-    """Release and clear subscriptions, draining the native worker on cancellation."""
+async def release_market_book_subscriptions(
+    state: Mt5RuntimeState,
+    *,
+    release_client: Mt5DataClient | None = None,
+) -> None:
+    """Release and clear subscriptions, draining the native worker on cancellation.
+
+    Args:
+        state: Runtime state whose tracked subscriptions are released.
+        release_client: Client to release with. Defaults to the client that
+            created the subscriptions; pass the newly installed client after a
+            reconnect, because pdmt5 blocks calls on a displaced client.
+    """
     subscriptions = state.market_book_subscriptions
     if not subscriptions:
         state.market_book_cleanup_client = None
         return
-    cleanup_client = state.market_book_cleanup_client
+    cleanup_client = release_client or state.market_book_cleanup_client
     if cleanup_client is None:
         logger.warning("Active market-book subscriptions found without cleanup client")
         subscriptions.clear()
@@ -292,13 +303,71 @@ def get_response_format(
     """
     if format_param is not None:
         return format_param
-    if accept:
-        accept_lower = accept.lower()
-        if "application/parquet" in accept_lower:
-            return ResponseFormat.PARQUET
-        if "application/json" in accept_lower:
-            return ResponseFormat.JSON
+    if not accept:
+        return ResponseFormat.JSON
+    ranges = _parse_accept_header(accept)
+    json_quality, _ = _media_type_quality(ranges, "application", "json")
+    parquet_quality, parquet_exact = _media_type_quality(
+        ranges, "application", "parquet"
+    )
+    if parquet_quality > json_quality or (
+        parquet_quality > 0 and parquet_quality == json_quality and parquet_exact
+    ):
+        return ResponseFormat.PARQUET
     return ResponseFormat.JSON
+
+
+def _parse_accept_header(accept: str) -> list[tuple[str, str, float]]:
+    """Parse an Accept header into media ranges and quality weights.
+
+    Ranges with a malformed media type or quality value are ignored.
+
+    Returns:
+        ``(type, subtype, quality)`` tuples in lowercase.
+    """
+    ranges: list[tuple[str, str, float]] = []
+    for media_range in accept.split(","):
+        media_type, *params = (part.strip() for part in media_range.split(";"))
+        main_type, separator, subtype = media_type.lower().partition("/")
+        if not separator or not main_type or not subtype:
+            continue
+        quality = 1.0
+        for param in params:
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    quality = float(value.strip())
+                except ValueError:
+                    quality = -1.0
+        if 0 <= quality <= 1:
+            ranges.append((main_type, subtype, quality))
+    return ranges
+
+
+def _media_type_quality(
+    ranges: list[tuple[str, str, float]],
+    main_type: str,
+    subtype: str,
+) -> tuple[float, bool]:
+    """Return the quality of the most specific range matching a media type.
+
+    Returns:
+        Quality weight (0 when no range matches) and whether the match was exact.
+    """
+    best_specificity = -1
+    best_quality = 0.0
+    for range_type, range_subtype, quality in ranges:
+        if (range_type, range_subtype) == (main_type, subtype):
+            specificity = 2
+        elif (range_type, range_subtype) == (main_type, "*"):
+            specificity = 1
+        elif (range_type, range_subtype) == ("*", "*"):
+            specificity = 0
+        else:
+            continue
+        if specificity > best_specificity:
+            best_specificity, best_quality = specificity, quality
+    return best_quality, best_specificity == 2  # ruff: ignore[magic-value-comparison]
 
 
 def get_request_info(request: Request) -> dict[str, Any]:

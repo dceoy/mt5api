@@ -127,6 +127,21 @@ def test_get_configured_mt5api_secret_key(
     assert config.get_configured_mt5api_secret_key() == expected_secret_key
 
 
+@pytest.mark.parametrize("raw_secret_key", ["cl\u00e9", "key\tvalue", "key\x7f"])
+def test_get_configured_mt5api_secret_key_rejects_unsendable_keys(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_secret_key: str,
+) -> None:
+    """Keys that cannot be sent as printable ASCII headers fail at startup."""
+    from mt5api import config  # ruff: ignore[import-outside-top-level]
+
+    monkeypatch.setenv(ENV_MT5API_SECRET_KEY, raw_secret_key)
+
+    with pytest.raises(ValueError, match="Invalid MT5API_SECRET_KEY") as excinfo:
+        config.get_configured_mt5api_secret_key()
+    assert raw_secret_key not in str(excinfo.value)
+
+
 @pytest.mark.parametrize(
     ("raw_port", "expected_port"),
     [

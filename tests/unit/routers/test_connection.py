@@ -3,20 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mt5api import dependencies
 from mt5api.constants import API_KEY_HEADER_NAME, MT5_RUNTIME_STATE_KEY
 from mt5api.main import app
+from mt5api.models import LoginRequest
+from mt5api.routers.connection import post_connection_login
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     import httpx2
+    from fastapi import Request
     from pytest_mock import MockerFixture
 
 
@@ -180,17 +186,22 @@ def test_post_connection_login_releases_market_book_after_success(
     connection_client: tuple[TestClient, dict[str, Any]],
     mocker: MockerFixture,
 ) -> None:
-    """Successful reconnect releases subscriptions after replacement."""
-    test_client, _ = connection_client
+    """Successful reconnect releases subscriptions through the new client.
+
+    pdmt5 blocks calls on a displaced client, so the previous owner is not used.
+    """
+    test_client, recorder = connection_client
     cleanup_client = mocker.Mock(name="cleanup_client")
+    new_client = recorder["new_client"]
     state = _runtime_state()
     state.market_book_subscriptions.update({"EURUSD", "GBPUSD"})
     state.market_book_cleanup_client = cleanup_client
     response = _login(test_client, login=7, password="p", server="Demo")
     assert response.status_code == 200
-    cleanup_client.market_book_release.assert_any_call(symbol="EURUSD")
-    cleanup_client.market_book_release.assert_any_call(symbol="GBPUSD")
-    assert cleanup_client.market_book_release.call_count == 2
+    new_client.market_book_release.assert_any_call(symbol="EURUSD")
+    new_client.market_book_release.assert_any_call(symbol="GBPUSD")
+    assert new_client.market_book_release.call_count == 2
+    cleanup_client.market_book_release.assert_not_called()
     assert state.market_book_subscriptions == set()
     assert state.market_book_cleanup_client is None
 
@@ -345,3 +356,64 @@ def test_post_connection_login_serializes_concurrent_reconnects(
     assert [response.status_code for response in responses] == [200, 200]
     assert max_active_count == 1
     assert sorted(login_values) == [12345, 23456]
+
+
+@pytest.mark.parametrize("init_succeeds", [True, False])
+def test_cancelled_login_reconciles_subscriptions(
+    mocker: MockerFixture,
+    init_succeeds: bool,
+) -> None:
+    """Cancellation releases old subscriptions only when the new client is live."""
+    test_app = FastAPI()
+    state = dependencies.initialize_mt5_runtime_state(
+        test_app, max_market_book_subscriptions=1
+    )
+    old_client = mocker.Mock(name="old_client")
+    state.client = old_client
+    state.market_book_subscriptions.add("EURUSD")
+    state.market_book_cleanup_client = old_client
+    started = threading.Event()
+    release = threading.Event()
+    new_client = mocker.Mock(name="new_client")
+
+    def initialize_and_login_mt5() -> None:
+        started.set()
+        release.wait(timeout=5)
+        if not init_succeeds:
+            error_message = "refused"
+            raise ValueError(error_message)
+
+    new_client.initialize_and_login_mt5.side_effect = initialize_and_login_mt5
+    mocker.patch("mt5api.dependencies.Mt5DataClient", return_value=new_client)
+    login_request = LoginRequest.model_validate({
+        "login": 7,
+        "password": "p",
+        "server": "Demo",
+    })
+
+    async def scenario() -> None:
+        task = asyncio.ensure_future(
+            post_connection_login(
+                cast("Request", SimpleNamespace(app=test_app)), login_request
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert not state.client_lock.locked()
+    if init_succeeds:
+        assert state.client is new_client
+        new_client.market_book_release.assert_called_once_with(symbol="EURUSD")
+        old_client.market_book_release.assert_not_called()
+        assert state.market_book_subscriptions == set()
+        assert state.market_book_cleanup_client is None
+    else:
+        assert state.client is old_client
+        old_client.market_book_release.assert_not_called()
+        assert state.market_book_subscriptions == {"EURUSD"}
+        assert state.market_book_cleanup_client is old_client

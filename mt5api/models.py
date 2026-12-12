@@ -29,6 +29,7 @@ from pydantic import (
     Field,
     SecretStr,
     WithJsonSchema,
+    field_validator,
     model_validator,
 )
 
@@ -646,10 +647,25 @@ class CalcProfitRequest(BaseModel):
     )
 
 
+def _reject_bool(value: object) -> object:
+    """Reject booleans before Pydantic coerces them to numbers.
+
+    Returns:
+        The unchanged value for numeric validation.
+
+    Raises:
+        ValueError: If ``value`` is a boolean.
+    """
+    if isinstance(value, bool):
+        message = "Boolean values are not valid numbers"
+        raise ValueError(message)  # ruff: ignore[type-check-without-type-error]
+    return value
+
+
 class TradeRequest(BaseModel):
     """Typed MT5 trade request payload used for order validation."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     action: int = Field(
         ...,
@@ -752,6 +768,23 @@ class TradeRequest(BaseModel):
         examples=[654321],
     )
 
+    _reject_bool_numbers = field_validator(
+        "action",
+        "volume",
+        "price",
+        "stoplimit",
+        "sl",
+        "tp",
+        "deviation",
+        "magic",
+        "type_filling",
+        "type_time",
+        "order",
+        "position",
+        "position_by",
+        mode="before",
+    )(_reject_bool)
+
     @model_validator(mode="after")
     def validate_action_fields(self) -> Self:
         """Require only fields relevant to the selected MT5 trade action.
@@ -818,6 +851,8 @@ class TradeRequest(BaseModel):
 class OrderSendRequest(BaseModel):
     """Request body for an opt-in live trading operation."""
 
+    model_config = ConfigDict(extra="forbid")
+
     request: TradeRequest = Field(
         ...,
         description=(
@@ -840,6 +875,8 @@ class OrderSendRequest(BaseModel):
             "connected account's server must match exactly."
         ),
     )
+
+    _reject_bool_login = field_validator("expected_login", mode="before")(_reject_bool)
 
 
 class OrderCheckRequest(BaseModel):

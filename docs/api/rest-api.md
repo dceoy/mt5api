@@ -77,8 +77,9 @@ works. In PowerShell, use `curl.exe` if `curl` resolves to
 
 ## Authentication
 
-`MT5API_SECRET_KEY` must be set to a nonempty value before startup. All endpoints
-except `/health` require an `X-API-Key` header.
+`MT5API_SECRET_KEY` must be set to a nonempty value of printable ASCII
+characters before startup. All endpoints except `/health` require an
+`X-API-Key` header.
 
 ```console
 curl -H "X-API-Key: your-secret-api-key" "http://windows-host:8000/symbols"
@@ -93,7 +94,10 @@ requests return HTTP `429` until an existing subscription is released.
 
 ## Format Negotiation
 
-Use `Accept` header or `format` query parameter:
+Use `Accept` header or `format` query parameter. The `format` query parameter
+takes precedence. Otherwise the server picks the supported format with the
+highest `Accept` quality (`q`) value, never one with `q=0`, and falls back to
+JSON when neither format is acceptable:
 
 ```console
 curl -H "X-API-Key: your-secret-api-key" -H "Accept: application/parquet" "http://windows-host:8000/rates/from?symbol=EURUSD&timeframe=TIMEFRAME_M1&date_from=2024-01-01T00:00:00Z&count=100"
@@ -177,7 +181,8 @@ endpoint submits a **live order** and is deliberately disabled by default.
   `pdmt5.order_send_as_dict`. The order is rejected with 409 unless the
   connected account matches `expected_login` (and `expected_server`, if given),
   checked under the account lock immediately before sending. Requires `MT5API_ENABLE_ORDER_SEND=true` and
-  `MT5API_SECRET_KEY` on the server. An authenticated request returns 403 when
+  `MT5API_SECRET_KEY` on the server. Unknown body fields (for example a
+  misspelled `expected_server`) are rejected with 422. An authenticated request returns 403 when
   order sending is disabled; the server fails to start if its key is missing.
   An invalid or missing request API key returns 401. Use a private
   network and TLS; the endpoint makes no automatic retries or trade approvals.
@@ -190,7 +195,8 @@ omitted side is rejected because MT5 has no partial-update semantics);
 `MODIFY=7` needs order, price, SL, TP and `type_time` (plus `expiration` for
 SPECIFIED/SPECIFIED_DAY), as it replaces the full order state; `REMOVE=8` needs order; and
 `CLOSE_BY=10` needs position and position_by. Additional broker-specific
-requirements are enforced by MetaTrader 5. The `expiration` field requires an
+requirements are enforced by MetaTrader 5. Numeric fields reject booleans and
+non-finite values such as `Infinity` or `NaN`. The `expiration` field requires an
 explicit UTC offset in ISO 8601 input and is forwarded as a Unix timestamp. The server automatically manages
 `initialize` and `shutdown` over its process lifecycle rather than exposing
 remote terminal-disconnect actions.

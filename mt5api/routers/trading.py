@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -35,10 +35,13 @@ from mt5api.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi.responses import Response
 
 router = APIRouter(tags=["trading"], dependencies=[Depends(verify_api_key)])
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 def _build_market_book_subscription_limit_response(
@@ -66,6 +69,36 @@ def _build_market_book_subscription_limit_response(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         content=error.model_dump(),
     )
+
+
+async def _run_native_and_apply(
+    func: Callable[..., T],
+    apply: Callable[[T], None],
+    **kwargs: Any,  # ruff: ignore[any-type]
+) -> T:
+    """Run a native MT5 call and apply its result to tracking exactly once.
+
+    The native call cannot be interrupted. If the caller is cancelled, this
+    waits for the worker thread, applies a successful result, and only then
+    propagates the cancellation, so tracked state matches the terminal.
+
+    Returns:
+        Result returned by ``func``.
+    """
+    task = asyncio.ensure_future(run_in_threadpool(func, **kwargs))
+    try:
+        result = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        if task.exception() is None:
+            apply(task.result())
+        raise
+    apply(result)
+    return result
 
 
 def require_order_send_access() -> None:
@@ -234,11 +267,15 @@ async def post_symbol_select(
 )
 async def post_market_book_subscribe(
     app_request: Request,
-    mt5_client: Annotated[Mt5DataClient, Depends(get_mt5_client)],
     response_format: Annotated[ResponseFormat, Depends(get_response_format)],
     request: Annotated[MarketBookSubscriptionRequest, Depends()],
+    x_mt5_terminal: Annotated[str | None, Header()] = None,
 ) -> DataResponse | Response:
     """Subscribe to market depth for a symbol.
+
+    The active client is resolved under the client lock, together with the
+    capacity check and the native call, so a concurrent login or terminal
+    switch cannot leave the request holding a displaced client.
 
     Returns:
         Subscription result or an HTTP 429 problem response.
@@ -246,24 +283,31 @@ async def post_market_book_subscribe(
     state = get_mt5_runtime_state(app_request)
     subscriptions = state.market_book_subscriptions
     symbol = request.symbol
-    if (
-        symbol not in subscriptions
-        and len(subscriptions) >= state.max_market_book_subscriptions
-    ):
-        logger.warning(
-            "Market-book subscription limit reached for %s (%d active)",
-            symbol,
-            len(subscriptions),
-        )
-        return _build_market_book_subscription_limit_response(
-            app_request,
-            limit=state.max_market_book_subscriptions,
-        )
 
-    success = await run_in_threadpool(mt5_client.market_book_add, symbol=symbol)
-    if success:
-        subscriptions.add(symbol)
-        state.market_book_cleanup_client = mt5_client
+    async with state.client_lock:
+        mt5_client = await select_mt5_client_locked(state, x_mt5_terminal)
+        if (
+            symbol not in subscriptions
+            and len(subscriptions) >= state.max_market_book_subscriptions
+        ):
+            logger.warning(
+                "Market-book subscription limit reached for %s (%d active)",
+                symbol,
+                len(subscriptions),
+            )
+            return _build_market_book_subscription_limit_response(
+                app_request,
+                limit=state.max_market_book_subscriptions,
+            )
+
+        def track_subscription(success: bool) -> None:
+            if success:
+                subscriptions.add(symbol)
+                state.market_book_cleanup_client = mt5_client
+
+        success = await _run_native_and_apply(
+            mt5_client.market_book_add, track_subscription, symbol=symbol
+        )
     return format_response(
         {"symbol": symbol, "subscribed": success},
         response_format,
@@ -278,22 +322,31 @@ async def post_market_book_subscribe(
 )
 async def post_market_book_unsubscribe(
     app_request: Request,
-    mt5_client: Annotated[Mt5DataClient, Depends(get_mt5_client)],
     response_format: Annotated[ResponseFormat, Depends(get_response_format)],
     request: Annotated[MarketBookSubscriptionRequest, Depends()],
+    x_mt5_terminal: Annotated[str | None, Header()] = None,
 ) -> DataResponse | Response:
     """Unsubscribe from market depth for a symbol.
+
+    The active client is resolved under the client lock, like subscribe.
 
     Returns:
         JSON or Parquet representation of the unsubscribe result.
     """
     symbol = request.symbol
-    success = await run_in_threadpool(mt5_client.market_book_release, symbol=symbol)
-    if success:
-        state = get_mt5_runtime_state(app_request)
-        state.market_book_subscriptions.discard(symbol)
-        if not state.market_book_subscriptions:
-            state.market_book_cleanup_client = None
+    state = get_mt5_runtime_state(app_request)
+
+    def untrack_subscription(success: bool) -> None:
+        if success:
+            state.market_book_subscriptions.discard(symbol)
+            if not state.market_book_subscriptions:
+                state.market_book_cleanup_client = None
+
+    async with state.client_lock:
+        mt5_client = await select_mt5_client_locked(state, x_mt5_terminal)
+        success = await _run_native_and_apply(
+            mt5_client.market_book_release, untrack_subscription, symbol=symbol
+        )
     return format_response(
         {"symbol": symbol, "unsubscribed": success},
         response_format,

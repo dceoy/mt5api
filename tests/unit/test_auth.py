@@ -168,3 +168,15 @@ def test_login_fails_closed_without_key(
         "/connection/login", json={"login": 123, "password": "secret", "server": "demo"}
     )
     assert response.status_code == 503
+
+
+def test_non_ascii_api_key_header_is_rejected_as_invalid(
+    client: TestClient,
+) -> None:
+    """A non-ASCII supplied key is an invalid credential, not a server error."""
+    response = client.get(
+        "/version", headers={API_KEY_HEADER_NAME.encode(): b"cl\xc3\xa9"}
+    )
+
+    assert response.status_code == 401
+    assert response.json()["title"] == "Authentication Failed"
