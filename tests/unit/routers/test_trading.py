@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
@@ -13,8 +14,16 @@ from fastapi import FastAPI, HTTPException
 
 from mt5api.constants import MT5_RUNTIME_STATE_KEY
 from mt5api.dependencies import initialize_mt5_runtime_state
-from mt5api.models import OrderSendRequest, ResponseFormat
-from mt5api.routers.trading import post_order_send
+from mt5api.models import (
+    MarketBookSubscriptionRequest,
+    OrderSendRequest,
+    ResponseFormat,
+)
+from mt5api.routers.trading import (
+    post_market_book_subscribe,
+    post_market_book_unsubscribe,
+    post_order_send,
+)
 from tests.openapi_mt5_constants import assert_openapi_mt5_order_type_schema
 
 if TYPE_CHECKING:
@@ -764,4 +773,182 @@ def test_post_order_send_interleaved_account_switch_is_rejected() -> None:
         )
     assert excinfo.value.status_code == 409
     sdk.order_send_as_dict.assert_not_called()
+    assert not state.client_lock.locked()
+
+
+@pytest.mark.parametrize(
+    "trade_request",
+    [
+        {"action": 6, "position": 123, "sl": False, "tp": True},
+        {"action": 8, "order": True},
+        {"action": 1, "symbol": "EURUSD", "type": 0, "volume": "Infinity"},
+        {"action": 1, "symbol": "EURUSD", "type": 0, "volume": "NaN"},
+    ],
+)
+@pytest.mark.parametrize("path", ["/order/send", "/order/check"])
+def test_order_routes_reject_boolean_and_non_finite_numbers(
+    client: TestClient,
+    api_headers: dict[str, str],
+    mock_mt5_client: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    trade_request: dict[str, object],
+) -> None:
+    """Booleans and non-finite numbers never reach the MT5 adapter."""
+    monkeypatch.setenv("MT5API_ENABLE_ORDER_SEND", "true")
+    response = client.post(
+        path,
+        json={"expected_login": 42, "request": trade_request}
+        if path == "/order/send"
+        else {"request": trade_request},
+        headers=api_headers,
+    )
+    assert response.status_code == 422
+    mock_mt5_client.order_send_as_dict.assert_not_called()
+    mock_mt5_client.order_check_as_dict.assert_not_called()
+
+
+def test_post_order_send_rejects_misspelled_expected_server(
+    client: TestClient,
+    api_headers: dict[str, str],
+    mock_mt5_client: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unknown top-level key cannot silently disable the server check."""
+    monkeypatch.setenv("MT5API_ENABLE_ORDER_SEND", "true")
+    mock_mt5_client.account_info_as_dict.return_value = {"login": 42, "server": "A"}
+    response = client.post(
+        "/order/send",
+        json={
+            "expected_login": 42,
+            "expected_sever": "B",
+            "request": {"action": 8, "order": 23},
+        },
+        headers=api_headers,
+    )
+    assert response.status_code == 422
+    mock_mt5_client.order_send_as_dict.assert_not_called()
+
+
+def _market_book_request(symbol: str) -> MarketBookSubscriptionRequest:
+    """Build a validated market-book request.
+
+    Returns:
+        Market-book subscription request for ``symbol``.
+    """
+    return MarketBookSubscriptionRequest(symbol=symbol)
+
+
+def test_concurrent_market_book_subscriptions_respect_limit() -> None:
+    """Two simultaneous distinct subscriptions at capacity one yield one 429."""
+    app = FastAPI()
+    state = initialize_mt5_runtime_state(app, max_market_book_subscriptions=1)
+    sdk = Mock()
+
+    def slow_add(**_: object) -> bool:
+        time.sleep(0.05)  # Let the other request reach its capacity check.
+        return True
+
+    sdk.market_book_add.side_effect = slow_add
+    app_request = cast("Request", SimpleNamespace(app=app, url="http://test"))
+
+    async def scenario() -> list[int]:
+        responses = await asyncio.gather(
+            *(
+                post_market_book_subscribe(
+                    app_request,
+                    cast("Mt5DataClient", sdk),
+                    ResponseFormat.JSON,
+                    _market_book_request(symbol),
+                )
+                for symbol in ("AAA", "BBB")
+            )
+        )
+        return [getattr(response, "status_code", 200) for response in responses]
+
+    assert sorted(asyncio.run(scenario())) == [200, 429]
+    assert len(state.market_book_subscriptions) == 1
+    assert sdk.market_book_add.call_count == 1
+
+
+def _cancel_during_native_call(
+    app: FastAPI,
+    sdk: Mock,
+    method_name: str,
+    *,
+    result: object,
+) -> None:
+    """Cancel a market-book handler twice while its native call is running."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def native_call(**_: object) -> object:
+        started.set()
+        release.wait(timeout=5)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    getattr(sdk, method_name).side_effect = native_call
+    handler = (
+        post_market_book_subscribe
+        if method_name == "market_book_add"
+        else post_market_book_unsubscribe
+    )
+
+    async def scenario() -> None:
+        task = asyncio.ensure_future(
+            handler(
+                cast("Request", SimpleNamespace(app=app, url="http://test")),
+                cast("Mt5DataClient", sdk),
+                ResponseFormat.JSON,
+                _market_book_request("EURUSD"),
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_market_book_subscribe_tracks_successful_add() -> None:
+    """A successful add finished after cancellation is still tracked."""
+    app = FastAPI()
+    state = initialize_mt5_runtime_state(app, max_market_book_subscriptions=1)
+    sdk = Mock()
+    _cancel_during_native_call(app, sdk, "market_book_add", result=True)
+    assert state.market_book_subscriptions == {"EURUSD"}
+    assert state.market_book_cleanup_client is sdk
+    assert not state.client_lock.locked()
+
+
+def test_cancelled_market_book_subscribe_ignores_failed_add() -> None:
+    """A native failure during cancellation leaves tracking unchanged."""
+    app = FastAPI()
+    state = initialize_mt5_runtime_state(app, max_market_book_subscriptions=1)
+    sdk = Mock()
+    _cancel_during_native_call(
+        app, sdk, "market_book_add", result=RuntimeError("native failure")
+    )
+    assert state.market_book_subscriptions == set()
+    assert state.market_book_cleanup_client is None
+    assert not state.client_lock.locked()
+
+
+def test_cancelled_market_book_unsubscribe_untracks_successful_release() -> None:
+    """A successful release finished after cancellation frees the slot."""
+    app = FastAPI()
+    state = initialize_mt5_runtime_state(app, max_market_book_subscriptions=1)
+    sdk = Mock()
+    state.market_book_subscriptions.add("EURUSD")
+    state.market_book_cleanup_client = cast("Mt5DataClient", sdk)
+    _cancel_during_native_call(app, sdk, "market_book_release", result=True)
+    assert state.market_book_subscriptions == set()
+    assert state.market_book_cleanup_client is None
     assert not state.client_lock.locked()

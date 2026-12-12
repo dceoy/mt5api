@@ -196,9 +196,18 @@ def get_configured_mt5api_secret_key() -> str | None:
 
     Returns:
         MT5 API secret key string, or ``None`` when the key is missing.
+
+    Raises:
+        ValueError: If the key is not printable ASCII, so clients could never
+            send it in the API-key header.
     """
     key = os.getenv(ENV_MT5API_SECRET_KEY)
-    return key if key and key.strip() else None
+    if not key or not key.strip():
+        return None
+    if not (key.isascii() and key.isprintable()):
+        message = "Invalid MT5API_SECRET_KEY: use printable ASCII characters only"
+        raise ValueError(message)
+    return key
 
 
 def get_configured_trusted_hosts() -> list[str]:

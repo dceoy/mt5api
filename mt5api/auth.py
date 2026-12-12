@@ -65,7 +65,7 @@ def verify_api_key(
             },
         )
 
-    if not hmac.compare_digest(api_key_header_value, expected_key):
+    if not hmac.compare_digest(api_key_header_value.encode(), expected_key.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={

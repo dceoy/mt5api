@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Annotated
 
@@ -48,6 +49,8 @@ async def post_connection_login(
 
     Raises:
         HTTPException: If the requested terminal is unknown or not active.
+        asyncio.CancelledError: If cancelled, after any installed session's
+            stale subscriptions are released.
     """
     state = get_mt5_runtime_state(app_request)
     async with state.client_lock:
@@ -63,7 +66,15 @@ async def post_connection_login(
             server=request.server,
             timeout=request.timeout,
         )
-        await replace_mt5_client(state, config)
+        old_client = state.client
+        try:
+            await replace_mt5_client(state, config)
+        except asyncio.CancelledError:
+            # The new session may already be installed; drop the old session's
+            # subscriptions before propagating, as the success path does.
+            if state.client is not old_client:
+                await release_market_book_subscriptions(state)
+            raise
         await release_market_book_subscriptions(state)
     sanitized_server = request.server.replace("\r", "").replace("\n", "")
     logger.info(

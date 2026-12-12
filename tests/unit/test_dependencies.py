@@ -637,6 +637,31 @@ def test_get_response_format_handles_complex_accept_header() -> None:
     assert result == ResponseFormat.PARQUET
 
 
+@pytest.mark.parametrize(
+    ("accept", "expected"),
+    [
+        ("application/json, application/parquet;q=0", ResponseFormat.JSON),
+        ("application/json;q=1, application/parquet;q=0.1", ResponseFormat.JSON),
+        ("application/json, application/parquet", ResponseFormat.PARQUET),
+        ("application/parquet;q=0.5, application/*;q=0.4", ResponseFormat.PARQUET),
+        ("APPLICATION/PARQUET; Q=0.5, */*;q=0.6", ResponseFormat.JSON),
+        ("*/*", ResponseFormat.JSON),
+        ("application/parquet;q=abc, application/json;q=0.5", ResponseFormat.JSON),
+        ("application/parquet;q=2", ResponseFormat.JSON),
+        ("application, /parquet, application/parquet;level=1", ResponseFormat.PARQUET),
+        ("application/json;q=0, application/parquet;q=0", ResponseFormat.JSON),
+    ],
+)
+def test_get_response_format_honors_accept_quality(
+    accept: str,
+    expected: ResponseFormat,
+) -> None:
+    """Accept negotiation ranks formats by quality and excludes q=0."""
+    assert (
+        dependencies.get_response_format(accept=accept, format_param=None) == expected
+    )
+
+
 def test_release_market_book_subscriptions_clears_runtime_state(
     mocker: MockerFixture,
 ) -> None:

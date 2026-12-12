@@ -11,6 +11,7 @@ from mt5api.models import (
     CalcMarginRequest,
     HistoryOrdersRequest,
     HistoryTotalRequest,
+    OrderSendRequest,
     RatesFromRequest,
     TicksFromRequest,
     TradeRequest,
@@ -402,3 +403,54 @@ def test_history_requests_reject_mixed_naive_and_aware_dates(
             date_from=datetime(2024, 1, 1, tzinfo=UTC),
             date_to=datetime(2024, 1, 2),  # ruff: ignore[call-datetime-without-tzinfo]
         )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"action": 6, "position": 123, "sl": False, "tp": True},
+        {"action": True, "symbol": "EURUSD", "type": 0, "volume": 1},
+        {"action": 8, "order": True},
+        {"action": 1, "symbol": "EURUSD", "type": 0, "volume": True},
+        {"action": 1, "symbol": "EURUSD", "type": 0, "volume": float("inf")},
+        {"action": 1, "symbol": "EURUSD", "type": 0, "volume": float("nan")},
+        {"action": 6, "position": 123, "sl": float("inf"), "tp": 0},
+    ],
+)
+def test_trade_request_rejects_boolean_and_non_finite_numbers(
+    payload: dict[str, object],
+) -> None:
+    """Booleans and non-finite values are not coerced into order fields."""
+    with pytest.raises(ValidationError):
+        TradeRequest.model_validate(payload)
+
+
+def test_trade_request_keeps_explicit_zero_levels() -> None:
+    """Numeric zero still clears SL/TP levels."""
+    request = TradeRequest.model_validate({
+        "action": 6,
+        "position": 123,
+        "sl": 0,
+        "tp": 0.0,
+    })
+    assert request.to_mt5_dict() == {"action": 6, "position": 123, "sl": 0.0, "tp": 0.0}
+
+
+def test_order_send_request_rejects_unknown_and_boolean_fields() -> None:
+    """Typos cannot drop the server check and logins must be real integers."""
+    with pytest.raises(ValidationError, match="expected_sever"):
+        OrderSendRequest.model_validate({
+            "expected_login": 42,
+            "expected_sever": "B",
+            "request": {"action": 8, "order": 23},
+        })
+    with pytest.raises(ValidationError, match="expected_login"):
+        OrderSendRequest.model_validate({
+            "expected_login": True,
+            "request": {"action": 8, "order": 23},
+        })
+    request = OrderSendRequest.model_validate({
+        "expected_login": 42,
+        "request": {"action": 8, "order": 23},
+    })
+    assert request.expected_server is None
