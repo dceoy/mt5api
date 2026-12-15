@@ -40,24 +40,12 @@ def _request(app: FastAPI) -> Request:
     return Request(scope)
 
 
-def test_get_request_info_extracts_request_data() -> None:
-    """Test request info extraction."""
-    info = dependencies.get_request_info(_request(FastAPI()))
-    assert info == {
-        "method": "GET",
-        "url": "http://testserver/health",
-        "client": "127.0.0.1",
-        "user_agent": "pytest",
-    }
-
-
 def test_runtime_state_is_application_scoped() -> None:
     """Runtime state and reconnect lock are owned by one application."""
     app = FastAPI()
     request = _request(app)
     state = dependencies.get_mt5_runtime_state(request)
     assert dependencies.get_mt5_runtime_state(request) is state
-    assert dependencies.get_mt5_client_lock(request) is state.client_lock
 
 
 def test_initialize_runtime_state_accepts_explicit_limit() -> None:

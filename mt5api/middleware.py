@@ -174,7 +174,6 @@ async def logging_middleware(
     """
     start_time = time.time()
 
-    # Log request
     logger.info(
         "Request: %s %s params=%s from %s",
         request.method,
@@ -183,10 +182,8 @@ async def logging_middleware(
         request.client.host if request.client else "unknown",
     )
 
-    # Process request
     response = await call_next(request)
 
-    # Log response with timing
     process_time = time.time() - start_time
     logger.info(
         "Response: %s %s -> %d (%.3fs)",
@@ -196,7 +193,6 @@ async def logging_middleware(
         process_time,
     )
 
-    # Add timing header
     response.headers["X-Process-Time"] = f"{process_time:.3f}"
 
     return response

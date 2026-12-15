@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING, Any, cast, overload
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import pyarrow as pa  # type: ignore[import-untyped]
@@ -49,18 +49,6 @@ if TYPE_CHECKING:  # pragma: no cover
             write_statistics: bool = True,
         ) -> None: ...
 
-    @overload
-    def format_response(
-        data: pd.DataFrame,
-        response_format: ResponseFormat,
-    ) -> DataResponse | Response: ...
-
-    @overload
-    def format_response(
-        data: dict[str, Any],
-        response_format: ResponseFormat,
-    ) -> DataResponse | Response: ...
-
 
 def format_dataframe_to_json(
     dataframe: pd.DataFrame,
@@ -72,16 +60,10 @@ def format_dataframe_to_json(
     Returns:
         JSON data response.
     """
-    if orient == "records":
-        data_value: list[dict[str, Any]] | dict[str, Any] = cast(
-            "list[dict[str, Any]] | dict[str, Any]",
-            dataframe.to_dict(orient=orient),  # type: ignore[arg-type]
-        )
-    else:
-        data_value = cast(
-            "list[dict[str, Any]] | dict[str, Any]",
-            dataframe.to_dict(orient=orient),  # type: ignore[arg-type]
-        )
+    data_value = cast(
+        "list[dict[str, Any]] | dict[str, Any]",
+        dataframe.to_dict(orient=orient),  # type: ignore[arg-type]
+    )
     return DataResponse(
         data=data_value, count=len(dataframe), format=ResponseFormat.JSON
     )
