@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -21,6 +20,7 @@ from mt5api.dependencies import (
     get_mt5_runtime_state,
     get_response_format,
     run_in_threadpool,
+    run_native_and_apply,
     select_mt5_client_locked,
 )
 from mt5api.formatters import format_response
@@ -35,13 +35,10 @@ from mt5api.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from fastapi.responses import Response
 
 router = APIRouter(tags=["trading"], dependencies=[Depends(verify_api_key)])
 logger = logging.getLogger(__name__)
-T = TypeVar("T")
 
 
 def _build_market_book_subscription_limit_response(
@@ -69,36 +66,6 @@ def _build_market_book_subscription_limit_response(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         content=error.model_dump(),
     )
-
-
-async def _run_native_and_apply(
-    func: Callable[..., T],
-    apply: Callable[[T], None],
-    **kwargs: Any,  # ruff: ignore[any-type]
-) -> T:
-    """Run a native MT5 call and apply its result to tracking exactly once.
-
-    The native call cannot be interrupted. If the caller is cancelled, this
-    waits for the worker thread, applies a successful result, and only then
-    propagates the cancellation, so tracked state matches the terminal.
-
-    Returns:
-        Result returned by ``func``.
-    """
-    task = asyncio.ensure_future(run_in_threadpool(func, **kwargs))
-    try:
-        result = await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.wait({task})
-            except asyncio.CancelledError:
-                continue
-        if task.exception() is None:
-            apply(task.result())
-        raise
-    apply(result)
-    return result
 
 
 def require_order_send_access() -> None:
@@ -185,25 +152,14 @@ async def post_order_send(
     state = get_mt5_runtime_state(app_request)
     async with state.client_lock:
         active_client = await select_mt5_client_locked(state, x_mt5_terminal)
-        send_task = asyncio.ensure_future(
-            run_in_threadpool(
-                _send_for_expected_account,
-                active_client,
-                payload,
-                expected_login=request.expected_login,
-                expected_server=request.expected_server,
-            )
+        result: dict[str, Any] = await run_native_and_apply(
+            _send_for_expected_account,
+            lambda _: None,
+            active_client,
+            payload,
+            expected_login=request.expected_login,
+            expected_server=request.expected_server,
         )
-        try:
-            result: dict[str, Any] = await asyncio.shield(send_task)
-        except asyncio.CancelledError:
-            while not send_task.done():
-                try:
-                    await asyncio.wait({send_task})
-                except asyncio.CancelledError:
-                    continue
-            send_task.exception()
-            raise
     return format_response(result, response_format)
 
 
@@ -305,7 +261,7 @@ async def post_market_book_subscribe(
                 subscriptions.add(symbol)
                 state.market_book_cleanup_client = mt5_client
 
-        success = await _run_native_and_apply(
+        success = await run_native_and_apply(
             mt5_client.market_book_add, track_subscription, symbol=symbol
         )
     return format_response(
@@ -344,7 +300,7 @@ async def post_market_book_unsubscribe(
 
     async with state.client_lock:
         mt5_client = await select_mt5_client_locked(state, x_mt5_terminal)
-        success = await _run_native_and_apply(
+        success = await run_native_and_apply(
             mt5_client.market_book_release, untrack_subscription, symbol=symbol
         )
     return format_response(

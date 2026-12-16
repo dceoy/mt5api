@@ -130,24 +130,6 @@ def get_mt5_copy_ticks_example_names() -> list[str]:
     return list(_COPY_TICKS_EXAMPLE_NAMES)
 
 
-def _validate_mt5_timeframe(value: object) -> int:
-    """Validate MT5 timeframe input.
-
-    Returns:
-        The validated integer timeframe value.
-    """
-    return parse_timeframe(value)
-
-
-def _validate_mt5_copy_ticks(value: object) -> int:
-    """Validate MT5 COPY_TICKS input.
-
-    Returns:
-        The validated integer COPY_TICKS value.
-    """
-    return parse_copy_ticks(value)
-
-
 def get_mt5_order_type_values() -> tuple[int, ...]:
     """Return all available MT5 ORDER_TYPE values from pdmt5."""
     return tuple(list_order_type_values())
@@ -168,18 +150,9 @@ def get_mt5_order_type_example_names() -> list[str]:
     return list(_ORDER_TYPE_EXAMPLE_NAMES)
 
 
-def _validate_mt5_order_type(value: object) -> int:
-    """Validate MT5 ORDER_TYPE input.
-
-    Returns:
-        The validated integer ORDER_TYPE value.
-    """
-    return parse_order_type(value)
-
-
 Mt5Timeframe: TypeAlias = Annotated[
     int,
-    BeforeValidator(_validate_mt5_timeframe),
+    BeforeValidator(parse_timeframe),
     WithJsonSchema(
         _build_mt5_constant_json_schema(
             description=_TIMEFRAME_DESCRIPTION,
@@ -194,7 +167,7 @@ Mt5Timeframe: TypeAlias = Annotated[
 
 Mt5CopyTicks: TypeAlias = Annotated[
     int,
-    BeforeValidator(_validate_mt5_copy_ticks),
+    BeforeValidator(parse_copy_ticks),
     WithJsonSchema(
         _build_mt5_constant_json_schema(
             description=_COPY_TICKS_DESCRIPTION,
@@ -209,7 +182,7 @@ Mt5CopyTicks: TypeAlias = Annotated[
 
 Mt5OrderType: TypeAlias = Annotated[
     int,
-    BeforeValidator(_validate_mt5_order_type),
+    BeforeValidator(parse_order_type),
     WithJsonSchema(
         _build_mt5_constant_json_schema(
             description=_ORDER_TYPE_DESCRIPTION,

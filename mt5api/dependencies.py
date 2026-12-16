@@ -78,15 +78,6 @@ def get_mt5_runtime_state(request: Request) -> Mt5RuntimeState:
     return initialize_mt5_runtime_state(request.app)
 
 
-def get_mt5_client_lock(request: Request) -> asyncio.Lock:
-    """Return the application-scoped MT5 replacement lock.
-
-    Returns:
-        Lock guarding client replacement and subscription cleanup.
-    """
-    return get_mt5_runtime_state(request).client_lock
-
-
 def shutdown_mt5_client(state: Mt5RuntimeState) -> None:
     """Shutdown and clear the application-scoped MT5 client."""
     client = state.client
@@ -98,35 +89,53 @@ def shutdown_mt5_client(state: Mt5RuntimeState) -> None:
     client.shutdown()
 
 
+async def run_native_and_apply(
+    func: Callable[..., T],
+    apply: Callable[[T], None],
+    *args: Any,  # ruff: ignore[any-type]
+    **kwargs: Any,  # ruff: ignore[any-type]
+) -> T:
+    """Run an uninterruptible native MT5 call in a thread and apply its result.
+
+    MetaTrader5 calls cannot be interrupted and may change process-global
+    terminal state. If the caller is cancelled, this waits for the worker thread
+    to finish, applies a successful result, and only then propagates the
+    cancellation, so tracked state always matches the terminal.
+
+    Returns:
+        Result returned by ``func``.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(func, *args, **kwargs))
+    try:
+        result = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        if task.exception() is None:
+            apply(task.result())
+        raise
+    apply(result)
+    return result
+
+
 async def _initialize_and_install_client(
     state: Mt5RuntimeState,
     client: Mt5DataClient,
 ) -> None:
-    """Initialize ``client`` in a thread and install it as the active client.
+    """Initialize ``client`` and install it as the active client.
 
-    The native initialization cannot be interrupted and changes MetaTrader5's
-    process-global connection. If the caller is cancelled, this waits for the
-    thread to finish and installs the client when it succeeded, so
-    ``state.client`` always matches the terminal's connected account before the
-    caller releases ``state.client_lock``.
-
-    Cancellation propagates only after the native thread finishes.
+    The client is installed whenever native initialization succeeds, even if the
+    caller was cancelled, so ``state.client`` matches the connected account
+    before the caller releases ``state.client_lock``.
     """
-    init_task = asyncio.ensure_future(
-        asyncio.to_thread(client.initialize_and_login_mt5)
-    )
-    try:
-        await asyncio.shield(init_task)
-    except asyncio.CancelledError:
-        while not init_task.done():
-            try:
-                await asyncio.wait({init_task})
-            except asyncio.CancelledError:
-                continue
-        if init_task.exception() is None:
-            state.client = client
-        raise
-    state.client = client
+
+    def install(_: object) -> None:
+        state.client = client
+
+    await run_native_and_apply(client.initialize_and_login_mt5, install)
 
 
 async def ensure_mt5_client(state: Mt5RuntimeState) -> Mt5DataClient:
@@ -262,21 +271,11 @@ async def release_market_book_subscriptions(
             except Exception:
                 logger.exception("Failed to release market book for %s", symbol)
 
-    cleanup_task = asyncio.create_task(asyncio.to_thread(release_subscriptions))
-    try:
-        await asyncio.shield(cleanup_task)
-    except asyncio.CancelledError:
-        while not cleanup_task.done():
-            try:
-                await asyncio.wait({cleanup_task})
-            except asyncio.CancelledError:
-                continue
-        cleanup_task.result()
+    def clear_subscriptions(_: None) -> None:
         subscriptions.clear()
         state.market_book_cleanup_client = None
-        raise
-    subscriptions.clear()
-    state.market_book_cleanup_client = None
+
+    await run_native_and_apply(release_subscriptions, clear_subscriptions)
 
 
 async def run_in_threadpool(
@@ -368,17 +367,3 @@ def _media_type_quality(
         if specificity > best_specificity:
             best_specificity, best_quality = specificity, quality
     return best_quality, best_specificity == 2  # ruff: ignore[magic-value-comparison]
-
-
-def get_request_info(request: Request) -> dict[str, Any]:
-    """Extract request information for logging.
-
-    Returns:
-        Request method, URL, client address, and user agent.
-    """
-    return {
-        "method": request.method,
-        "url": str(request.url),
-        "client": request.client.host if request.client else None,
-        "user_agent": request.headers.get("user-agent"),
-    }

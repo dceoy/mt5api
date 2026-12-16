@@ -20,7 +20,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .auth import is_auth_enabled, verify_api_key
 from .config import (
     get_configured_api_router_prefix,
-    get_configured_max_market_book_subscriptions,
     get_configured_python_log_level,
     get_configured_trusted_hosts,
 )
@@ -172,8 +171,8 @@ def _patch_parquet_success_responses(openapi_schema: dict[str, Any]) -> None:
             content.setdefault("application/parquet", parquet_schema)
 
 
-def _build_openapi_schema(app: FastAPI) -> dict[str, Any]:
-    """Build OpenAPI schema for the current authentication mode.
+def _custom_openapi() -> dict[str, Any]:
+    """Build and cache the OpenAPI schema for the application.
 
     Returns:
         Cached or newly generated OpenAPI schema.
@@ -190,15 +189,6 @@ def _build_openapi_schema(app: FastAPI) -> dict[str, Any]:
     _patch_parquet_success_responses(openapi_schema)
     app.openapi_schema = openapi_schema
     return openapi_schema
-
-
-def _custom_openapi() -> dict[str, Any]:
-    """Build OpenAPI schema for the current application instance.
-
-    Returns:
-        Cached or newly generated OpenAPI schema.
-    """
-    return _build_openapi_schema(app)
 
 
 _configure_logging()
@@ -219,10 +209,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         message = "MT5API_SECRET_KEY is required"
         raise RuntimeError(message)
     logger.info("Starting MT5 REST API...")
-    state = initialize_mt5_runtime_state(
-        app,
-        max_market_book_subscriptions=get_configured_max_market_book_subscriptions(),
-    )
+    state = initialize_mt5_runtime_state(app)
     try:
         yield
     finally:
@@ -266,11 +253,11 @@ def authenticated_openapi(request: Request) -> JSONResponse:
 @app.get(API_DOCS_URL, include_in_schema=False, dependencies=[Depends(verify_api_key)])
 def authenticated_docs(request: Request) -> HTMLResponse:
     """Return Swagger UI to authenticated clients."""
+    root_path = request.scope.get("root_path", "").rstrip("/")
     return get_swagger_ui_html(
-        openapi_url=request.scope.get("root_path", "").rstrip("/") + API_OPENAPI_URL,
+        openapi_url=root_path + API_OPENAPI_URL,
         title=f"{API_TITLE} - Swagger UI",
-        oauth2_redirect_url=request.scope.get("root_path", "").rstrip("/")
-        + "/docs/oauth2-redirect",
+        oauth2_redirect_url=root_path + "/docs/oauth2-redirect",
     )
 
 
