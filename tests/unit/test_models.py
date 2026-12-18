@@ -15,9 +15,6 @@ from mt5api.models import (
     RatesFromRequest,
     TicksFromRequest,
     TradeRequest,
-    get_mt5_copy_ticks_examples,
-    get_mt5_order_type_examples,
-    get_mt5_timeframe_examples,
 )
 from tests.mt5_constants import Mt5CopyTicks, Mt5OrderType, Mt5Timeframe
 
@@ -35,26 +32,6 @@ def test_history_request_rejects_invalid_date_range() -> None:
             date_from=datetime(2024, 1, 2, tzinfo=UTC),
             date_to=datetime(2024, 1, 1, tzinfo=UTC),
         )
-
-
-def test_mt5_constant_example_helpers_return_integer_examples() -> None:
-    """MT5 constant helpers expose integer example values for compatibility."""
-    assert get_mt5_timeframe_examples() == [
-        int(Mt5Timeframe.TIMEFRAME_M1),
-        int(Mt5Timeframe.TIMEFRAME_M5),
-        int(Mt5Timeframe.TIMEFRAME_M15),
-        int(Mt5Timeframe.TIMEFRAME_M30),
-        int(Mt5Timeframe.TIMEFRAME_H1),
-        int(Mt5Timeframe.TIMEFRAME_H4),
-        int(Mt5Timeframe.TIMEFRAME_D1),
-        int(Mt5Timeframe.TIMEFRAME_W1),
-        int(Mt5Timeframe.TIMEFRAME_MN1),
-    ]
-    assert get_mt5_copy_ticks_examples() == [
-        int(Mt5CopyTicks.COPY_TICKS_INFO),
-        int(Mt5CopyTicks.COPY_TICKS_TRADE),
-        int(Mt5CopyTicks.COPY_TICKS_ALL),
-    ]
 
 
 @pytest.mark.parametrize(
@@ -137,14 +114,6 @@ def test_ticks_from_request_rejects_invalid_mt5_copy_ticks_values(
             "count": 10,
             "flags": flags,
         })
-
-
-def test_mt5_order_type_example_helpers_return_integer_examples() -> None:
-    """MT5 ORDER_TYPE helpers expose integer example values."""
-    assert get_mt5_order_type_examples() == [
-        int(Mt5OrderType.ORDER_TYPE_BUY),
-        int(Mt5OrderType.ORDER_TYPE_SELL),
-    ]
 
 
 @pytest.mark.parametrize(

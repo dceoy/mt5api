@@ -8,8 +8,6 @@ from typing import Annotated, Any, Self, TypeAlias
 
 from pdmt5 import (
     COPY_TICKS_MAP,
-    ORDER_TYPE_MAP,
-    TIMEFRAME_MAP,
     parse_copy_ticks,
     parse_order_type,
     parse_timeframe,
@@ -100,11 +98,6 @@ def get_mt5_timeframe_names() -> tuple[str, ...]:
     return tuple(list_timeframe_names())
 
 
-def get_mt5_timeframe_examples() -> list[int]:
-    """Return common MT5 timeframe examples from pdmt5."""
-    return [TIMEFRAME_MAP[name] for name in _TIMEFRAME_EXAMPLE_NAMES]
-
-
 def get_mt5_timeframe_example_names() -> list[str]:
     """Return common MT5 timeframe example names."""
     return list(_TIMEFRAME_EXAMPLE_NAMES)
@@ -120,11 +113,6 @@ def get_mt5_copy_ticks_names() -> tuple[str, ...]:
     return tuple(list_copy_ticks_names())
 
 
-def get_mt5_copy_ticks_examples() -> list[int]:
-    """Return common MT5 COPY_TICKS integer examples."""
-    return [COPY_TICKS_MAP[name] for name in _COPY_TICKS_EXAMPLE_NAMES]
-
-
 def get_mt5_copy_ticks_example_names() -> list[str]:
     """Return common MT5 COPY_TICKS example names."""
     return list(_COPY_TICKS_EXAMPLE_NAMES)
@@ -138,11 +126,6 @@ def get_mt5_order_type_values() -> tuple[int, ...]:
 def get_mt5_order_type_names() -> tuple[str, ...]:
     """Return all available MT5 ORDER_TYPE names from pdmt5."""
     return tuple(list_order_type_names())
-
-
-def get_mt5_order_type_examples() -> list[int]:
-    """Return common MT5 ORDER_TYPE integer examples."""
-    return [ORDER_TYPE_MAP[name] for name in _ORDER_TYPE_EXAMPLE_NAMES]
 
 
 def get_mt5_order_type_example_names() -> list[str]:
