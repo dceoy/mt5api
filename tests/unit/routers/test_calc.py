@@ -139,7 +139,7 @@ def test_get_calc_profit_returns_json(
 def test_get_calc_profit_returns_parquet(
     client: TestClient,
     api_headers: dict[str, str],
-    mock_mt5_client: Mock,  # ruff: ignore[unused-function-argument]
+    mock_mt5_client: Mock,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     """GET /calc/profit supports Parquet output."""
     response = client.get(
