@@ -9,7 +9,6 @@ from mt5api.constants import (
     API_DESCRIPTION,
     API_DOCS_URL,
     API_KEY_HEADER_NAME,
-    API_KEY_SECURITY_SCHEME_NAME,
     API_OPENAPI_URL,
     API_REDOC_URL,
     API_TITLE,
@@ -45,7 +44,6 @@ def test_api_metadata_constants_match_package_contract() -> None:
     assert API_OPENAPI_URL == "/openapi.json"
     assert API_APP_IMPORT == "mt5api.main:app"
     assert API_KEY_HEADER_NAME == "X-API-Key"
-    assert API_KEY_SECURITY_SCHEME_NAME == "APIKeyHeader"
     assert MT5_RUNTIME_STATE_KEY == "mt5_runtime"
 
 
