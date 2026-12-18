@@ -54,7 +54,7 @@ async def get_health(request: Request) -> HealthResponse:
         if version_dict:
             mt5_version = f"{version_dict.get('mt5_terminal_version', 'unknown')}"
         mt5_connected = True
-    except Exception as e:  # ruff: ignore[blind-except]
+    except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
         logger.debug("MT5 not available for health check: %s", e)
 
     return HealthResponse(
