@@ -60,15 +60,20 @@ read values from `data`. `/health` and `/connection/login` are not wrapped.
 - Empty arrays from `/positions`, `/orders`, `/history/orders`, or
   `/history/deals` are valid results.
 - `/connection/login` reconnects the shared MT5 client to a different account.
-  It shuts down the current connection and releases any active market-book
-  subscriptions before logging in. Confirm the target `login`/`server` with the
-  user before sending it. The password must not appear in any reply or log
-  because it grants access to a trading account; the response only confirms
-  `login`, `server`, `timeout`, and `connected`.
+  It replaces the current client only after the new connection succeeds, then
+  releases any active market-book subscriptions. Confirm the target
+  `login`/`server` with the user before sending it. The password must not appear
+  in any reply or log because it grants access to a trading account; the response
+  only confirms `login`, `server`, `timeout`, and `connected`.
 - State-changing calls are `POST` endpoints: `/connection/login`,
   `/symbols/{symbol}/select`, `/market-book/{symbol}/subscribe|unsubscribe`, and
-  `/order/send`. Everything else is read-only (`/order/check` only validates a
-  request and never places an order).
+  `/order/send`. Other calls are read-only (`/order/check` only validates a
+  request and never places an order) unless they send `X-MT5-Terminal`.
+- `X-MT5-Terminal: <name>` selects a terminal configured on the server. If it is
+  not the active one, any authenticated call, including a `GET`, switches the
+  terminal for every client and releases active market-book subscriptions.
+  `/connection/login` instead returns `400` unless the name is the active
+  terminal, and `/health` ignores the header.
 - `/order/send` submits a live order on the connected account and is disabled
   unless the server sets `MT5API_ENABLE_ORDER_SEND=true` and
   `MT5API_SECRET_KEY`; if order sending is disabled it returns `403`. Use it only when the user
@@ -123,10 +128,10 @@ Useful for diagnosing a failed call or an `unhealthy` terminal.
 
 ### Reconnect to MT5
 
-Shut down the current MT5 client and reconnect with new credentials. Active
-market-book subscriptions are released first. The call is serialized so
-concurrent reconnect attempts do not race. The password is sent only in the
-request body and is never echoed in the response.
+Reconnect the shared MT5 client with new credentials. Active market-book
+subscriptions are released once the new connection succeeds. The call is
+serialized so concurrent reconnect attempts do not race. The password is sent
+only in the request body and is never echoed in the response.
 
 ```bash
 # Build JSON body from env vars; include timeout only when set
@@ -499,6 +504,11 @@ Other supported fields include `stoplimit`, `deviation`, `magic`, `comment`,
 DEAL (market execution). Unknown fields are rejected. `/order/send` uses the
 same trade-request schema; see `/openapi.json` for full field definitions.
 
+SLTP and MODIFY replace the existing values, and `0` clears a level. To change
+only one, read the current values from `/positions` or `/orders` and send the
+others unchanged; for example, `sl: 0` removes the stop-loss. `expiration` must
+include a UTC offset.
+
 ```bash
 curl -s -X POST "${AUTH_HEADER[@]}" \
   -H 'Content-Type: application/json' \
@@ -541,7 +551,12 @@ and obtain explicit user confirmation before considering another submission.
 
 ## Before and after calls
 
-Confirm the target with the user before any state-changing `POST` (see
-Operational Notes). Afterwards, summarize parsed JSON, or note that Parquet data
-was returned. Quote MT5 error text from `503` responses and point to
-`/last-error` for more detail.
+Confirm the target with the user before `/connection/login`, `/order/send`, or
+switching terminals with `X-MT5-Terminal`, because these change the account in
+use or trade real money. Also confirm before hiding a symbol or unsubscribing
+from market depth you did not subscribe to, because other clients share that
+state. Showing a symbol, subscribing, and ending your own subscription need no
+confirmation.
+
+Afterwards, summarize parsed JSON, or note that Parquet data was returned. Quote
+MT5 error text from `503` responses and point to `/last-error` for more detail.
