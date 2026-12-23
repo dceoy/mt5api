@@ -44,8 +44,11 @@ the password is never hard-coded in a command:
 
 ## Response Formats
 
-All endpoints (except `/health`) return JSON by default. Request Parquet with
-`format=parquet` or `Accept: application/parquet`.
+Endpoints return JSON by default. Request Parquet with `format=parquet` or
+`Accept: application/parquet`; `/health` and `/connection/login` are JSON only.
+
+JSON results are wrapped as `{"data": ..., "count": N, "format": "json"}`, so
+read values from `data`. `/health` and `/connection/login` are not wrapped.
 
 ## Operational Notes
 
@@ -221,7 +224,7 @@ curl -s "${AUTH_HEADER[@]}" \
   "${MT5API_URL}/symbols/total" | python -m json.tool
 ```
 
-Returns `{"total": N}`.
+The total is in `data.total`.
 
 ### Select Symbol in MarketWatch
 
@@ -436,7 +439,7 @@ Either `(date_from AND date_to)` or `(ticket OR position)` must be provided.
 
 ### Record Totals
 
-Return `{"total": N}` without transferring the records.
+Return the count in `data.total` without transferring the records.
 
 ```bash
 curl -s "${AUTH_HEADER[@]}" "${MT5API_URL}/positions/total" | python -m json.tool
@@ -475,7 +478,7 @@ curl -s "${AUTH_HEADER[@]}" \
 | price_open  | float   | yes      | profit   | Open price (`> 0`)                                                  |
 | price_close | float   | yes      | profit   | Close price (`> 0`)                                                 |
 
-Returns `{"margin": ...}` or `{"profit": ...}` in the account currency.
+The result is in `data.margin` or `data.profit`, in the account currency.
 
 ### Check Order
 
