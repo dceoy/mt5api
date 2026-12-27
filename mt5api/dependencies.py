@@ -62,7 +62,7 @@ def initialize_mt5_runtime_state(
             else max_market_book_subscriptions
         )
     )
-    setattr(app.state, MT5_RUNTIME_STATE_KEY, state)
+    app.state.mt5_runtime = state
     return state
 
 
