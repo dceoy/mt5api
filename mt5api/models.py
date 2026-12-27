@@ -133,6 +133,7 @@ def get_mt5_order_type_example_names() -> list[str]:
     return list(_ORDER_TYPE_EXAMPLE_NAMES)
 
 
+# bearer:disable object
 Mt5Timeframe: TypeAlias = Annotated[
     int,
     BeforeValidator(parse_timeframe),
@@ -148,6 +149,7 @@ Mt5Timeframe: TypeAlias = Annotated[
 ]
 
 
+# bearer:disable object
 Mt5CopyTicks: TypeAlias = Annotated[
     int,
     BeforeValidator(parse_copy_ticks),
@@ -163,6 +165,7 @@ Mt5CopyTicks: TypeAlias = Annotated[
 ]
 
 
+# bearer:disable object
 Mt5OrderType: TypeAlias = Annotated[
     int,
     BeforeValidator(parse_order_type),
