@@ -1103,7 +1103,7 @@ wheels = [
 
 [[package]]
 name = "mt5api"
-version = "2.1.3"
+version = "2.1.4"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
@@ -1138,7 +1138,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "pandas", specifier = ">=3.0.3" },
-    { name = "pdmt5", specifier = ">=1.2.7" },
+    { name = "pdmt5", specifier = ">=1.2.8" },
     { name = "pyarrow", specifier = ">=18.0.0" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
@@ -1595,16 +1595,16 @@ wheels = [
 
 [[package]]
 name = "pdmt5"
-version = "1.2.7"
+version = "1.2.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "metatrader5", marker = "sys_platform == 'win32'" },
     { name = "pandas" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4a/92/c8c184d4dbe18026c59989593ae4a14e115d27076bf34d786664817130f3/pdmt5-1.2.7.tar.gz", hash = "sha256:ecc1e125e3a14b37e97fe6bf4b4e0a38efec5a63ead90d257bcd0ce4d629231d", size = 24170, upload-time = "2026-12-15T17:35:05.435Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/2b/94dd9850c3bbb4a1686c65d1d8de22444bd6e7cc488203650e654bd6cc19/pdmt5-1.2.8.tar.gz", hash = "sha256:179f6fe137c483f9e41adcdf9f563d87baa48ab844b5c63b5dbe670b2aed8ef3", size = 24262, upload-time = "2026-12-28T11:58:36.985Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/33/641d39796b207f729a876bb2dcdf6ff73d586af763a837d6d6353d219586/pdmt5-1.2.7-py3-none-any.whl", hash = "sha256:3cd14a372b20a74e45c255ea0eff23f20834fc8fc8b1d3aaf7a23c6153ec8172", size = 23533, upload-time = "2026-12-15T17:35:04.198Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/4e/192cc4fb4c14f9da795a3af300550840626dc4bc04c752511489168a98d5/pdmt5-1.2.8-py3-none-any.whl", hash = "sha256:6ea07cf0391ae73cc212885b20b01acda7671305114986cedb777f168e2712a2", size = 23622, upload-time = "2026-12-28T11:58:35.8Z" },
 ]
 
 [[package]]
