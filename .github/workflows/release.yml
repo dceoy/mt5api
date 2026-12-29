@@ -20,7 +20,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@b7aa6e193a9e8f7661ca480b42a72466cebe94c3  # v2.6.0
+    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@5d6476a56801bf783d4d55ebdca1e45118b5ef46  # v2.7.1
     with:
       mode: prepare
       package-path: .
@@ -52,7 +52,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@b7aa6e193a9e8f7661ca480b42a72466cebe94c3  # v2.6.0
+    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@5d6476a56801bf783d4d55ebdca1e45118b5ef46  # v2.7.1
     with:
       mode: finalize
       release-tag: ${{ needs.prepare.outputs.release-tag }}

@@ -1,8 +1,0 @@
-# Bearer aborts with "file processing time exceeded" on the file below, on
-# every attempt of the CI run for main (2026-12-28), so the file is excluded
-# here. Bearer remains enabled for the rest of the repository.
-# The key is nested under `scan` per Bearer's config schema; a top-level
-# `skip-path` is silently ignored.
-scan:
-  skip-path:
-    - mt5api/main.py
